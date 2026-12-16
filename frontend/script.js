@@ -1,10 +1,9 @@
-import { placeBet, reducePosition, checkTransactionStatus } from "./soroban.js";
 import { fetchJson } from "./fetch.js";
+import { walletGuard } from "./wallet-guards.js";
 import { TESTNET, placeBet, reducePosition, checkTransactionStatus } from "./soroban.js";
 
 const contractExplorer = document.querySelector("[data-contract-explorer]");
 if (contractExplorer) contractExplorer.href = `https://stellar.expert/explorer/testnet/contract/${TESTNET.predictionMarketContract}`;
-import { placeBet, reducePosition, checkTransactionStatus, TESTNET } from "./soroban.js";
 
 const HORIZON_URL = "https://horizon.stellar.org";
 const COINGECKO_URL = "https://api.coingecko.com/api/v3";
@@ -43,8 +42,6 @@ function loadPositions() {
     const knownMarketIds = new Set(baseMarkets.map((market) => market.marketId));
     return saved.filter((position) => {
       if (!position || typeof position !== "object") return false;
-      const validExplorer = !position.explorerUrl
-        || (typeof position.explorerUrl === "string" && parseTransactionHash(position.explorerUrl) !== null);
       const validExplorer = position.explorerUrl === undefined || position.explorerUrl === ""
         || canonicalExplorerUrl(position.explorerUrl) === position.explorerUrl;
       const validStatus = !position.status || ["pending", "confirmed", "failed"].includes(position.status);
@@ -251,15 +248,6 @@ function selectMarket(index, scroll = true) {
 function renderPositions() {
   if (!state.positions.length) return;
   $("#position-list").innerHTML = state.positions.map((position) => {
-    const validHash = parseTransactionHash(position.explorerUrl);
-    const explorerLink = validHash ? `${TESTNET_EXPLORER_PREFIX}${validHash}` : null;
-    let result;
-    if (position.status === "pending") {
-      result = `<a class="position-result pending" href="${explorerLink || '#'}" target="_blank" rel="noreferrer">Pending <svg><use href="#i-external" /></svg></a>`;
-    } else if (position.status === "failed") {
-      result = '<span class="position-result failed">Failed</span>';
-    } else if (explorerLink) {
-      result = `<a class="position-result onchain" href="${explorerLink}" target="_blank" rel="noreferrer">Confirmed <svg><use href="#i-external" /></svg></a>`;
     const explorerUrl = canonicalExplorerUrl(position.explorerUrl);
     let result;
     if (position.status === "pending") {
@@ -301,11 +289,6 @@ function reconcilePendingPosition(position) {
   if (!position?.hash || position.status !== "pending" || activeReconciliations.has(position)) return;
   activeReconciliations.add(position);
   let attempts = 0;
-  const pollTimer = setInterval(async () => {
-    if (document.hidden) return;
-    attempts += 1;
-    if (attempts > 30 || position.status !== "pending") {
-      clearInterval(pollTimer);
   let pollTimer = null;
   let pollActive = false;
 
@@ -450,24 +433,16 @@ $("#order-form").addEventListener("submit", async (event) => {
     return;
   }
 
-  if (inFlightMarkets.has(market.onchainId)) {
-    window.showWalletNotice("A transaction is already in flight for this market. Please wait for confirmation.", true);
-    return;
-  }
 
   const wallet = window.stellarWallet;
   const walletState = wallet?.getState();
-  if (!walletState?.address) {
-    window.showWalletNotice("Connect a funded Freighter Testnet wallet first.", true);
-    await wallet?.connect();
-    return;
-  }
-  if (state.action === "buy" && walletState.balance === 0) {
-    window.showWalletNotice("Fund your Testnet wallet before placing a position.", true);
-    return;
-  }
-  if (state.action === "buy" && Number.isFinite(walletState.balance) && stake + 1 > walletState.balance) {
-    window.showWalletNotice("Leave at least 1 test XLM available for account reserves and fees.", true);
+  const guardMessage = walletGuard({
+    action: state.action, stake, walletState,
+    inFlight: inFlightMarkets.has(market.onchainId),
+  });
+  if (guardMessage) {
+    window.showWalletNotice(guardMessage, true);
+    if (!walletState?.address) await wallet?.connect();
     return;
   }
 
